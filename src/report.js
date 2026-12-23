@@ -157,8 +157,8 @@ function linePairs(before, after, max = 4, width = 240) {
 }
 
 const CSS = `
-:root{--bg:#fafaf9;--fg:#1c1917;--muted:#78716c;--line:#e7e5e4;--card:#fff;--real:#fde68a;--alias:#bfdbfe;--ok:#15803d;--bad:#b91c1c;--okbg:#f0fdf4;--badbg:#fef2f2}
-@media (prefers-color-scheme:dark){:root{--bg:#1c1917;--fg:#f5f5f4;--muted:#a8a29e;--line:#44403c;--card:#292524;--real:#854d0e;--alias:#1e40af;--ok:#4ade80;--bad:#f87171;--okbg:#14291c;--badbg:#3b1515}}
+:root{--bg:#fafaf9;--fg:#1c1917;--muted:#78716c;--line:#e7e5e4;--card:#fff;--real:#fde68a;--alias:#bfdbfe;--ok:#15803d;--bad:#b91c1c;--okbg:#f0fdf4;--badbg:#fef2f2;--flow:#7c3aed}
+@media (prefers-color-scheme:dark){:root{--bg:#1c1917;--fg:#f5f5f4;--muted:#a8a29e;--line:#44403c;--card:#292524;--real:#854d0e;--alias:#1e40af;--ok:#4ade80;--bad:#f87171;--okbg:#14291c;--badbg:#3b1515;--flow:#a78bfa}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif}
 main{max-width:1100px;margin:0 auto;padding:32px 20px 64px}
@@ -179,7 +179,15 @@ summary{cursor:pointer;padding:10px 0;font-size:14px}details[open]{padding-botto
 pre,code{font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
 pre{margin:0 0 4px;padding:8px 10px;background:var(--bg);border:1px solid var(--line);border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere}
 mark{border-radius:3px;padding:0 2px;color:inherit}mark.real{background:var(--real)}mark.alias{background:var(--alias)}
-@media (max-width:700px){.pair,.cols{grid-template-columns:1fr}}`;
+.flow{display:flex;align-items:center;gap:8px;min-width:0}.flow b{color:var(--flow);font-weight:600;white-space:nowrap}
+.line{flex:1;min-width:24px;height:2px;background:var(--flow);position:relative}
+.line.right{margin-right:4px}.line.left{margin-left:8px}
+.line.right::after,.line.left::before,.vline::after{content:"";position:absolute;border:5px solid transparent}
+.line.right::after{top:-4px;right:-8px;border-left:9px solid var(--flow);border-right:0}
+.line.left::before{top:-4px;left:-8px;border-right:9px solid var(--flow);border-left:0}
+.down{margin:10px 0 0}.vline{flex:none;width:2px;height:30px;background:var(--flow);position:relative;margin:0 4px 8px 6px}
+.vline::after{left:-4px;bottom:-8px;border-top:9px solid var(--flow);border-bottom:0}
+@media (max-width:700px){.pair,.cols{grid-template-columns:1fr}.line,.down{display:none}}`;
 
 export function render(a, logName = '') {
   const { meta, re, total } = a;
@@ -187,6 +195,11 @@ export function render(a, logName = '') {
   const pair = (l, r) => `<div class="pair"><pre>${machine(l)}</pre><pre>${model(r)}</pre></div>`;
   const tag = (ok) => `<span class="tag ${ok ? 'ok' : 'bad'}">${ok ? '通过' : '未通过'}</span>`;
   const card = (name, value, ok) => `<div class="card${ok === undefined ? '' : ok ? ' ok' : ' bad'}"><b>${esc(value)}</b><span>${esc(name)}</span></div>`;
+  // The order things happen in: 1 out to the model, 2 the model works, 3 back to this machine.
+  const outVerb = [re.word ? '替换' : null, re.source ? '翻译' : null].filter(Boolean).join('并') || '发出';
+  const flowOut = `<div class="cols"><span class="flow"><span>本机发出的</span><b>① ${outVerb}</b><i class="line right"></i></span><span>模型收到的</span></div>`;
+  const flowDown = '<div class="cols down"><span></span><span class="flow"><i class="vline"></i><b>② 模型处理</b></span></div>';
+  const flowBack = '<div class="cols"><span class="flow"><span>本机收到的</span><i class="line left"></i><b>③ 还原</b></span><span>模型写的</span></div>';
   const blockName = (b) => ({ text: '正文', tool_use: `工具调用 · ${b.name ?? ''}`, server_tool_use: `服务端工具 · ${b.name ?? ''}`, error: '错误' }[b.type] ?? b.type ?? '内容');
 
   const cards = [card('模型请求', total.requests), card('发出时替换', `${total.maskedOut} 处`), card('请求里残留的原词', `${total.leaks} 处`, total.leaks === 0),
@@ -201,7 +214,7 @@ export function render(a, logName = '') {
     if (ex.error) body += `<p>出错：${esc(ex.error)}</p>`;
     if (!ex.aligned) body += '<p class="muted">无法逐项对比这个请求的内容。</p>';
     if (ex.changes.length) {
-      body += '<h3>发出：本机 → 模型</h3><div class="cols"><span>本机发出的</span><span>模型收到的</span></div>';
+      body += `<h3>发出：本机 → 模型</h3>${flowOut}`;
       for (const c of ex.changes.slice(0, 40)) {
         const { shown, more } = linePairs(c.before, c.after);
         body += `<div class="item"><div class="where">${esc(c.where)}</div>${shown.map(([l, r]) => pair(l, r)).join('')}${more ? `<div class="muted">这一段还有 ${more} 行不同</div>` : ''}</div>`;
@@ -210,7 +223,7 @@ export function render(a, logName = '') {
     }
     if (ex.repeated) body += `<p class="muted">另有 ${ex.repeated} 段是之前的请求里出现过的历史内容，替换结果相同（每次请求都会重发整段对话）。</p>`;
     if (ex.blocks.length) {
-      body += '<h3>返回：模型 → 本机</h3><div class="cols"><span>本机收到的</span><span>模型写的</span></div>';
+      body += `${ex.changes.length ? flowDown : ''}<h3>返回：模型 → 本机</h3>${flowBack}`;
       for (const b of ex.blocks) {
         if (b.signed) body += `<div class="item"><div class="where">thinking · 带签名，原样返回${b.residual ? `（含替身 ${b.residual} 处）` : ''}</div>${b.model ? `<pre>${model(clip(b.model, 300))}</pre>` : ''}</div>`;
         else if (b.model === b.machine) body += `<div class="item"><div class="where">${esc(blockName(b))} · 没有替身，原样返回</div><pre>${esc(clip(b.model, 400))}</pre></div>`;
