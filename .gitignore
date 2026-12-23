@@ -1,0 +1,8 @@
+node_modules/
+.DS_Store
+*.log
+*.tgz
+# local settings, never commit
+words.json
+config.json
+memory.jsonl
