@@ -9,6 +9,7 @@ import { LlmTranslator } from '../src/llm.js';
 import { Translator, SseTranslator } from '../src/translate.js';
 import { DEFAULTS } from '../src/config.js';
 import { startProxy } from '../src/proxy.js';
+import { analyze, render } from '../src/report.js';
 
 const DICT = { '設計': 'diseño', '資料': 'documentos', '設計資料': 'documentos de diseño', '新しい': 'nuevo', 'フォルダ': 'carpeta', '設計の説明': 'descripción del diseño', 'の設計': 'diseño de', '更新': 'actualizar',
   'エラーが発生しました': 'Se produjo un error', '⟦0⟧を読んで': 'Lee ⟦0⟧', '新しい説明': 'nueva descripción', '完了しました': 'Terminado', 'デザイン': 'diseño', '⟦0⟧を更新しました。': 'He actualizado ⟦0⟧.' };
@@ -163,7 +164,9 @@ test('end to end with both rules, over HTTP; a failing service blocks the reques
   });
   const aliaser = new Aliaser({ acme: 'zorvex' });
   const translator = new Translator({ source: 'Japanese', target: 'Spanish', words: aliaser, llm: new LlmTranslator({ baseURL: `${llmURL}/v1/`, model: 'm', apiKey: 'k' }) });
-  const p = await startProxy({ aliaser, translator, upstream: upURL });
+  const recs = [{ meta: { words: { acme: 'zorvex' }, translate: { enabled: true, source: 'Japanese', target: 'Spanish' } } }];
+  translator.llm.onCall = (c) => recs.push({ kind: 'translate', ...c });
+  const p = await startProxy({ aliaser, translator, recorder: { write: (r) => recs.push(r) }, upstream: upURL });
   const post = (text) => fetch(`${p.url}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: 'c', messages: [{ role: 'user', content: [{ type: 'text', text: 'acmeの設計' }, { type: 'text', text }] }] }) });
   try {
     const out = await (await post('acme_設計.mdを読んで')).text();
@@ -174,10 +177,17 @@ test('end to end with both rules, over HTTP; a failing service blocks the reques
     assert.ok(!JA.test(JSON.stringify(sent)) && !/acme/i.test(JSON.stringify(sent)));
     assert.ok(!/acme/i.test(JSON.stringify(asked)));
     assert.deepEqual([asked[0].auth, asked[0].model], ['Bearer k', 'm']);
+    const a = analyze(recs);
+    assert.deepEqual([a.ok, a.total.leaks, a.total.sourceLeft, a.total.residual, a.total.requests], [true, 0, 0, 0, 1]);
+    assert.ok(a.translate.length >= 2 && a.total.restoredIn > 0);
+    assert.match(render(a), /翻译接口/);
+    assert.ok(!JSON.stringify(recs).includes('Bearer'));
     down = true;
     const r = await post('更新');
     assert.equal(r.status, 400);
     assert.match((await r.json()).error.message, /HTTP 500/);
     assert.equal(sent.length, 1);
+    assert.match(recs.at(-1).blocked, /HTTP 500/);
+    assert.equal(analyze(recs).total.blocked, 1);
   } finally { p.close(); for (const s of [llm, up]) { s.closeAllConnections(); s.close(); } }
 });

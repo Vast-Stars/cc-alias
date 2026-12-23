@@ -21,10 +21,12 @@ export class LlmTranslator {
       const errors = [];
       await Promise.all(Array.from({ length: Math.min(this.concurrency, batches.length) }, async () => {
         for (let b; (b = batches.shift());) {
+          const sent = b.map((i) => items[i]), t0 = Date.now();
           try {
-            const r = await this.#call(b.map((i) => items[i]), from, to, note);
+            const r = await this.#call(sent, from, to, note);
+            this.onCall?.({ from, to, items: sent, result: r, ms: Date.now() - t0 });
             b.forEach((i, n) => { if (typeof r[n] === 'string' && r[n].trim() && accept(r[n], i)) out[i] = r[n]; });
-          } catch (e) { errors.push(e); }
+          } catch (e) { this.onCall?.({ from, to, items: sent, error: e.message, ms: Date.now() - t0 }); errors.push(e); }
         }
       }));
       return errors[0];

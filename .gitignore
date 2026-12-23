@@ -6,3 +6,4 @@ node_modules/
 words.json
 config.json
 memory.jsonl
+.claude/
