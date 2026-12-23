@@ -1,12 +1,20 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import readline from 'node:readline/promises';
 import { Writable } from 'node:stream';
 import { spawn } from 'node:child_process';
 import { Aliaser, validate } from '../src/alias.js';
 import { startProxy } from '../src/proxy.js';
-import { buildRules, configFile, loadConfig, loadWords as load, wordsFile as file, writePrivate } from '../src/config.js';
+import { buildRules, configFile, debugDir, loadConfig, loadWords as load, wordsFile as file, writePrivate } from '../src/config.js';
+import { latestLog, openRecorder, readLog } from '../src/debug.js';
+import { analyze, render } from '../src/report.js';
 
+const version = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+
+// Fictional words for a test that touches none of your own.
+const DEMO = { acmefoo: 'zorvex', Nimbuswave: 'Quillmark' };
 const save = (w) => { validate(w); writePrivate(file, w); };
 
 const [cmd, ...args] = process.argv.slice(2);
@@ -25,10 +33,12 @@ try {
     console.log(`model sees: ${m}\nyou see:    ${al.restore(m)}`);
   } else if (cmd === 'translate') {
     await translate(args);
+  } else if (cmd === 'debug') {
+    await debug(args);
   } else if (cmd === 'claude') {
     await run(args);
   } else if (cmd === '--version' || cmd === '-v') {
-    console.log(JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
+    console.log(version);
   } else {
     console.log(`usage:
   cc-alias add <word> <alias>    the model sees <alias> instead of <word>
@@ -39,6 +49,10 @@ try {
   cc-alias translate key         enter the API key (hidden), or set $CC_ALIAS_API_KEY
   cc-alias translate on | off
   cc-alias translate test <text> translate there and back once
+  cc-alias debug on | off        record the traffic of every session, in plain text
+  cc-alias debug report [log]    render a recorded session as an HTML page
+  cc-alias debug test [--demo] [--model name]
+                                 run a scripted claude -p session, check its traffic, write the report
   cc-alias claude [args...]      start Claude Code through the proxy
 words: ${file}
 settings: ${configFile}`);
@@ -46,26 +60,107 @@ settings: ${configFile}`);
   }
 } catch (e) { console.error(`cc-alias: ${e.message}`); process.exitCode = 1; }
 
-async function run(args) {
-  const rules = buildRules();
-  if (!rules.aliaser.entries.length && !rules.translator) throw new Error('no active rule; run: cc-alias add <word> <alias>, or cc-alias translate on');
-  const proxy = await startProxy({ ...rules, upstream: process.env.ANTHROPIC_BASE_URL || undefined });
+function meta(config, rules) {
+  return {
+    version,
+    words: Object.fromEntries(rules.aliaser.entries.map((e) => [e.a, e.b])),
+    translate: rules.translator ? { enabled: true, source: config.translate.source, target: config.translate.target } : { enabled: false },
+  };
+}
+
+// Starts the proxy and Claude Code behind it. Resolves when Claude Code has exited.
+async function launch(rules, args, { recorder = null, capture = false, cwd, timeoutMs } = {}) {
+  if (recorder && rules.translator) rules.translator.llm.onCall = (c) => recorder.write({ kind: 'translate', ...c });
+  const proxy = await startProxy({ ...rules, recorder, upstream: process.env.ANTHROPIC_BASE_URL || undefined });
   const noProxy = [process.env.NO_PROXY ?? process.env.no_proxy, '127.0.0.1'].filter(Boolean).join(',');
   const child = spawn('claude', args, {
-    stdio: 'inherit',
+    cwd,
+    stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
     env: { ...process.env, ANTHROPIC_BASE_URL: proxy.url, NO_PROXY: noProxy, no_proxy: noProxy, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' },
   });
-  process.on('SIGINT', () => {}); // Claude Code handles Ctrl+C itself
+  let out = '', err = '';
+  if (capture) { child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { err += d; }); }
+  else process.on('SIGINT', () => {}); // Claude Code handles Ctrl+C itself
   for (const s of ['SIGTERM', 'SIGHUP']) process.on(s, () => child.kill(s));
-  child.on('error', (e) => { console.error(`cc-alias: cannot start claude (${e.code})`); proxy.close(); process.exitCode = 1; });
-  child.on('exit', (code, signal) => {
-    const s = proxy.stats;
-    console.error(`cc-alias: ${s.messages} model requests, ${s.masked} texts masked, ${s.blocked} blocked`);
-    if (!s.messages) console.error('cc-alias: no model request came through the proxy. If you did send a prompt, a settings file may override ANTHROPIC_BASE_URL.');
-    for (const w of s.warnings) console.error(`cc-alias: warning: ${w}`);
-    proxy.close();
-    process.exitCode = code ?? (signal ? 1 : 0);
+  const timer = timeoutMs && setTimeout(() => child.kill('SIGTERM'), timeoutMs);
+  return new Promise((resolve, reject) => {
+    child.on('error', (e) => { clearTimeout(timer); proxy.close(); reject(new Error(`cannot start claude (${e.code})`)); });
+    child.on('close', (code, signal) => { clearTimeout(timer); proxy.close(); resolve({ code: code ?? (signal ? 1 : 0), out, err, stats: proxy.stats }); });
   });
+}
+
+async function run(args) {
+  const config = loadConfig(), rules = buildRules(config);
+  if (!rules.aliaser.entries.length && !rules.translator) throw new Error('no active rule; run: cc-alias add <word> <alias>, or cc-alias translate on');
+  const recorder = config.debug.enabled || process.env.CC_ALIAS_DEBUG === '1' ? openRecorder(debugDir, 'session', meta(config, rules)) : null;
+  if (recorder) console.error(`cc-alias: debug is on, this session is recorded in plain text: ${recorder.file}`);
+  const { code, stats: s } = await launch(rules, args, { recorder });
+  console.error(`cc-alias: ${s.messages} model requests, ${s.masked} texts masked, ${s.blocked} blocked`);
+  if (!s.messages) console.error('cc-alias: no model request came through the proxy. If you did send a prompt, a settings file may override ANTHROPIC_BASE_URL.');
+  for (const w of s.warnings) console.error(`cc-alias: warning: ${w}`);
+  if (recorder) console.error('cc-alias: to see what was replaced, run: cc-alias debug report');
+  process.exitCode = code;
+}
+
+async function debug([sub, ...rest]) {
+  const c = loadConfig();
+  if (sub === 'report') return void report(rest[0] ?? latestLog(debugDir));
+  if (sub === 'test') return selftest(rest);
+  if (sub === 'on' || sub === 'off') { c.debug.enabled = sub === 'on'; writePrivate(configFile, c); }
+  else if (sub) throw new Error(`unknown: debug ${sub}`);
+  console.log(`debug: ${c.debug.enabled ? 'on, every cc-alias claude session is recorded in plain text' : 'off'}\nlogs: ${debugDir}`);
+}
+
+function report(log) {
+  if (!log || !fs.existsSync(log)) throw new Error('no recorded session yet; run: cc-alias debug test, or cc-alias debug on and then cc-alias claude');
+  const a = analyze(readLog(log)), html = log.replace(/\.jsonl$/, '') + '.html';
+  fs.writeFileSync(html, render(a, path.basename(log)), { mode: 0o600 });
+  fs.chmodSync(html, 0o600);
+  console.log(`report: ${html}`);
+  return a;
+}
+
+// Runs one scripted claude -p session over files that hold the words, then checks the recorded traffic and the files.
+async function selftest(rest) {
+  const demo = rest.includes('--demo'), model = rest.includes('--model') ? rest[rest.indexOf('--model') + 1] ?? 'haiku' : 'haiku';
+  const config = loadConfig(), mine = !demo && config.words.enabled ? load() : {};
+  const builtIn = !Object.keys(mine).length, words = builtIn ? DEMO : mine;
+  const rules = buildRules({ words: { enabled: true }, translate: demo ? { enabled: false } : config.translate }, words);
+  const cap = (s) => s[0].toUpperCase() + s.slice(1).toLowerCase();
+  const list = Object.keys(words).slice(0, 3), first = list[0], host = `api.${first.toLowerCase()}.com`, client = `${cap(first)}Client.js`;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-alias-test-')), cwd = path.join(root, `${first}-workspace`);
+  fs.mkdirSync(cwd);
+  for (const w of list) fs.writeFileSync(path.join(cwd, `${w}_notes.txt`), `host=api.${w.toLowerCase()}.com\nowner=${cap(w)}Team\n${w.toUpperCase()}_REGION=eu-west\n`);
+  const prompt = [
+    'Do these steps in order. Use the tools and do not ask questions.',
+    `1. Read ${list.map((w) => `${w}_notes.txt`).join(' and ')}.`,
+    `2. Use the Write tool to create ${client} with exactly this one line: const host = "<the host value from ${first}_notes.txt>";`,
+    '3. Run with Bash: ls -1',
+    '4. Reply in one or two sentences: name the host you wrote and list the file names you saw.',
+  ].join('\n');
+  console.error(`cc-alias: testing with ${builtIn ? 'the built-in demo words' : 'your word list'}${rules.translator ? ' and translation' : ''}: one short claude -p session (model ${model})`);
+  const recorder = openRecorder(debugDir, 'test', meta(config, rules));
+  const res = await launch(rules, ['-p', prompt, '--model', model, '--allowedTools', 'Read', 'Write', 'Bash(ls:*)', '--permission-mode', 'acceptEdits', '--no-session-persistence'],
+    { recorder, capture: true, cwd, timeoutMs: 180000 });
+  const made = path.join(cwd, client), text = fs.existsSync(made) ? fs.readFileSync(made, 'utf8') : null;
+  const check = (name, ok, detail = '') => recorder.write({ kind: 'check', name, ok: !!ok, detail: String(detail) });
+  recorder.write({ kind: 'run', prompt, model, output: res.out.trim(), code: res.code });
+  check('claude -p 正常结束', res.code === 0, `退出码 ${res.code}`);
+  check('模型请求经过了代理', res.stats.messages > 0, `${res.stats.messages} 个请求，拦截 ${res.stats.blocked} 个`);
+  check(`本机生成了以原词命名的文件 ${client}`, text !== null);
+  check('文件内容里是原词', text?.includes(host), (text ?? '').trim().slice(0, 120));
+  check('最终回复里是原词', res.out.includes(host));
+  check('最终回复里没有替身', !rules.aliaser.hasAlias(res.out));
+  const { total } = analyze(readLog(recorder.file));
+  check('发出时确实做了替换', total.maskedOut > 0, `${total.maskedOut} 处`);
+  check('返回时确实做了还原', total.restoredIn > 0, `${total.restoredIn} 处`);
+  fs.rmSync(root, { recursive: true, force: true });
+  const a = report(recorder.file);
+  for (const c of a.checks) console.log(`${c.ok ? 'ok  ' : 'FAIL'} ${c.name}${c.detail ? ` (${c.detail})` : ''}`);
+  if (res.code !== 0) console.error((res.err || res.out).trim().split('\n').slice(-5).join('\n'));
+  for (const w of res.stats.warnings) console.error(`cc-alias: warning: ${w}`);
+  console.log(a.ok ? 'passed' : 'failed');
+  process.exitCode = a.ok ? 0 : 1;
 }
 
 async function translate([sub, ...rest]) {

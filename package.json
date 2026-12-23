@@ -1,6 +1,6 @@
 {
   "name": "cc-alias",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Two-way word aliasing and translation proxy for Claude Code: the model sees B, your machine works with A.",
   "keywords": ["claude-code", "privacy", "proxy", "redaction", "pseudonymization", "translation", "anthropic"],
   "license": "MIT",

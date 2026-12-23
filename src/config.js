@@ -9,10 +9,12 @@ export const wordsFile = process.env.CC_ALIAS_CONFIG ?? path.join(os.homedir(), 
 const dir = path.dirname(wordsFile);
 export const configFile = path.join(dir, 'config.json');
 export const memoryFile = path.join(dir, 'memory.jsonl');
+export const debugDir = path.join(dir, 'debug');
 
 export const DEFAULTS = {
   words: { enabled: true },
   translate: { enabled: false, source: 'Simplified Chinese', target: 'American English', baseURL: '', model: '', apiKey: '', apiKeyEnv: 'CC_ALIAS_API_KEY', translateFiles: true },
+  debug: { enabled: false },
 };
 const read = (f) => (fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {});
 export function writePrivate(file, data) {
@@ -23,7 +25,7 @@ export function writePrivate(file, data) {
 export const loadWords = () => read(wordsFile);
 export function loadConfig() {
   const c = read(configFile);
-  return { words: { ...DEFAULTS.words, ...c.words }, translate: { ...DEFAULTS.translate, ...c.translate } };
+  return { words: { ...DEFAULTS.words, ...c.words }, translate: { ...DEFAULTS.translate, ...c.translate }, debug: { ...DEFAULTS.debug, ...c.debug } };
 }
 
 // Rules run in a fixed order on the way out (words, then translate) and in reverse on the way back,
