@@ -1,5 +1,7 @@
 # cc-alias
 
+[![test](https://github.com/Vast-Stars/cc-alias/actions/workflows/test.yml/badge.svg)](https://github.com/Vast-Stars/cc-alias/actions/workflows/test.yml)
+
 **让 Claude Code 的模型只看到替身，你的电脑照常使用原文。**
 
 cc-alias 是一个本地双向代理：请求发出时把 A 换成 B，模型返回时把 B 换回 A，对话、文件名、域名、命令行和工具调用参数都会处理。
