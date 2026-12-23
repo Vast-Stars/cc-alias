@@ -21,11 +21,18 @@ export async function startProxy({ aliaser, translator = null, recorder = null, 
 
   if (translator) translator.warn = (w) => stats.warnings.add(w);
 
+  const noted = new Set(); // aliases already warned about
   async function maskBody(buf, type, path) {
     if (!buf.length) return buf;
     if (!/json/i.test(type ?? '')) throw new Error('request body is not JSON, cannot check it');
     const fn = (s) => {
-      if (aliaser.hasAlias(s)) stats.warnings.add('An alias already occurs in your own text or files; it will be turned into the real word. Pick a rarer alias.');
+      const hit = aliaser.findAlias(s);
+      if (hit && !noted.has(hit.alias.toLowerCase())) {
+        noted.add(hit.alias.toLowerCase());
+        // The excerpt is masked, so the warning itself never shows a real word.
+        const near = aliaser.mask(s.slice(Math.max(0, hit.index - 40), hit.index + hit.alias.length + 40)).replace(/\s+/g, ' ');
+        stats.warnings.add(`The alias "${hit.alias}" also occurs as ordinary text in something this machine sent (a file, command output or fetched page): "…${near}…". cc-alias cannot tell it from the placeholder, so it will be shown as your real word. Pick an alias that exists nowhere else.`);
+      }
       const out = aliaser.mask(s);
       if (out !== s) stats.masked++;
       return out;

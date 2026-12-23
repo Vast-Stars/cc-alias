@@ -48,6 +48,7 @@ export class Aliaser {
   }
   hasWord(s) { return !!this.wordRe && s.search(this.wordRe) >= 0; }
   hasAlias(s) { return !!this.aliasRe && this.aliasRe.test(s); }
+  findAlias(s) { const m = this.aliasRe?.exec(s); return m ? { alias: m[0], index: m.index } : null; }
 
   mask(s) {
     if (!this.wordRe) return s;

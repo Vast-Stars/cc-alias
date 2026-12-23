@@ -108,11 +108,16 @@ test('proxy end to end; bad requests are never forwarded', async () => {
     assert.equal(seen[0].url, '/base/v1/messages?beta=true');
     assert.equal(seen[0].auth, 'Bearer k');
     assert.match(seen[0].body, /ping zorvex\.com/);
+    assert.equal(p.stats.warnings.size, 0);
+    await (await post(`${p.url}/v1/messages`, JSON.stringify({ messages: [{ role: 'user', content: 'acme docs mention [Zorvex](/x/Zorvex) twice' }] }))).text();
+    await (await post(`${p.url}/v1/messages`, JSON.stringify({ messages: [{ role: 'user', content: 'zorvex again' }] }))).text();
+    assert.equal(p.stats.warnings.size, 1); // once per alias, and the excerpt shows no real word
+    assert.match([...p.stats.warnings][0], /^The alias "Zorvex" also occurs .*"…zorvex docs mention \[Zorvex\]/);
     assert.equal((await post(`${p.url}/v1/messages`, '{bad acme')).status, 400);
     assert.equal((await post(`${p.url}/v1/files`, 'acme', 'text/plain')).status, 400);
     assert.equal((await post(new URL('/v1/messages', p.url), '{}')).status, 403);
     const h = await fetch(`${p.url}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-team': 'acme' }, body: '{}' });
     assert.equal(h.status, 400);
-    assert.equal(seen.length, 1);
+    assert.equal(seen.length, 3);
   } finally { p.close(); up.closeAllConnections(); up.close(); }
 });
