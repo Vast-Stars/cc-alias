@@ -127,33 +127,38 @@ async function selftest(rest) {
   const builtIn = !Object.keys(mine).length, words = builtIn ? DEMO : mine;
   const rules = buildRules({ words: { enabled: true }, translate: demo ? { enabled: false } : config.translate }, words);
   const cap = (s) => s[0].toUpperCase() + s.slice(1).toLowerCase();
-  const list = Object.keys(words).slice(0, 3), first = list[0], host = `api.${first.toLowerCase()}.com`, client = `${cap(first)}Client.js`;
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-alias-test-')), cwd = path.join(root, `${first}-workspace`);
+  // Every listed word gets its own files and its own checks.
+  const list = Object.keys(words).slice(0, 3).map((w) => ({ w, notes: `${w}_notes.txt`, host: `api.${w.toLowerCase()}.com`, client: `${cap(w)}Client.js` }));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-alias-test-')), cwd = path.join(root, `${list[0].w}-workspace`);
   fs.mkdirSync(cwd);
-  for (const w of list) fs.writeFileSync(path.join(cwd, `${w}_notes.txt`), `host=api.${w.toLowerCase()}.com\nowner=${cap(w)}Team\n${w.toUpperCase()}_REGION=eu-west\n`);
+  for (const { w, notes, host } of list) fs.writeFileSync(path.join(cwd, notes), `host=${host}\nowner=${cap(w)}Team\n${w.toUpperCase()}_REGION=eu-west\n`);
   const prompt = [
     'Do these steps in order. Use the tools and do not ask questions.',
-    `1. Read ${list.map((w) => `${w}_notes.txt`).join(' and ')}.`,
-    `2. Use the Write tool to create ${client} with exactly this one line: const host = "<the host value from ${first}_notes.txt>";`,
+    `1. Read ${list.map((x) => x.notes).join(' and ')}.`,
+    `2. Use the Write tool to create ${list.map((x) => `${x.client} for ${x.notes}`).join(', and ')}. Each new file has exactly one line: const host = "<the host value from its notes file>";`,
     '3. Run with Bash: ls -1',
-    '4. Reply in one or two sentences: name the host you wrote and list the file names you saw.',
+    '4. Reply in one or two sentences: name every host you wrote and list the file names you saw.',
   ].join('\n');
-  console.error(`cc-alias: testing with ${builtIn ? 'the built-in demo words' : 'your word list'}${rules.translator ? ' and translation' : ''}: one short claude -p session (model ${model})`);
-  const recorder = openRecorder(debugDir, 'test', meta(config, rules));
+  const total = Object.keys(words).length;
+  const source = builtIn ? 'the built-in demo words (your own list is not loaded)' : `your word list (${total > list.length ? `the first ${list.length} of ${total} words` : `${total} word${total > 1 ? 's' : ''}`})`;
+  console.error(`cc-alias: testing with ${source}${rules.translator ? ' and translation' : ''}: one short claude -p session (model ${model})`);
+  const recorder = openRecorder(debugDir, 'test', { ...meta(config, rules), source: builtIn ? 'demo' : 'list' });
   const res = await launch(rules, ['-p', prompt, '--model', model, '--allowedTools', 'Read', 'Write', 'Bash(ls:*)', '--permission-mode', 'acceptEdits', '--no-session-persistence'],
     { recorder, capture: true, cwd, timeoutMs: 180000 });
-  const made = path.join(cwd, client), text = fs.existsSync(made) ? fs.readFileSync(made, 'utf8') : null;
   const check = (name, ok, detail = '') => recorder.write({ kind: 'check', name, ok: !!ok, detail: String(detail) });
   recorder.write({ kind: 'run', prompt, model, output: res.out.trim(), code: res.code });
   check('claude -p 正常结束', res.code === 0, `退出码 ${res.code}`);
   check('模型请求经过了代理', res.stats.messages > 0, `${res.stats.messages} 个请求，拦截 ${res.stats.blocked} 个`);
-  check(`本机生成了以原词命名的文件 ${client}`, text !== null);
-  check('文件内容里是原词', text?.includes(host), (text ?? '').trim().slice(0, 120));
-  check('最终回复里是原词', res.out.includes(host));
+  for (const { host, client } of list) {
+    const made = path.join(cwd, client), text = fs.existsSync(made) ? fs.readFileSync(made, 'utf8') : null;
+    check(`本机生成了以原词命名的文件 ${client}`, text !== null);
+    check(`${client} 的内容是原词`, text?.includes(host), (text ?? '').trim().slice(0, 120));
+    check(`最终回复里有 ${host}`, res.out.includes(host));
+  }
   check('最终回复里没有替身', !rules.aliaser.hasAlias(res.out));
-  const { total } = analyze(readLog(recorder.file));
-  check('发出时确实做了替换', total.maskedOut > 0, `${total.maskedOut} 处`);
-  check('返回时确实做了还原', total.restoredIn > 0, `${total.restoredIn} 处`);
+  const traffic = analyze(readLog(recorder.file)).total;
+  check('发出时确实做了替换', traffic.maskedOut > 0, `${traffic.maskedOut} 处`);
+  check('返回时确实做了还原', traffic.restoredIn > 0, `${traffic.restoredIn} 处`);
   fs.rmSync(root, { recursive: true, force: true });
   const a = report(recorder.file);
   for (const c of a.checks) console.log(`${c.ok ? 'ok  ' : 'FAIL'} ${c.name}${c.detail ? ` (${c.detail})` : ''}`);

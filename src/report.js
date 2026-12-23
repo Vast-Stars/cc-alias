@@ -237,6 +237,7 @@ ${total.thinkingAlias ? `<p class="muted">thinking 里有 ${total.thinkingAlias}
 <h2>检查项</h2>
 <ul class="checks">${a.checks.map((c) => `<li>${tag(c.ok)}<span>${esc(c.name)}</span><span class="muted">${esc(c.detail ?? '')}</span></li>`).join('')}</ul>
 <h2>规则</h2>
+${meta.source ? `<p class="muted">这次自检用的是${meta.source === 'demo' ? '内置的虚构词，没有加载你的词表' : '你自己的词表'}。</p>` : ''}
 ${words.length ? `<table><tr><th>本机（原词）</th><th>模型（替身）</th></tr>${words.map(([w, b]) => `<tr><td><mark class="real">${esc(w)}</mark></td><td><mark class="alias">${esc(b)}</mark></td></tr>`).join('')}</table>` : '<p class="muted">没有词表规则。</p>'}
 <p class="muted">LLM 翻译：${esc(tr)}</p>
 ${a.run ? `<h2>测试会话</h2>

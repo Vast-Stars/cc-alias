@@ -77,6 +77,9 @@ test('the page escapes everything and marks both sides', async () => {
   assert.match(html, /cat <mark class="alias">zorvex<\/mark>_a\.md/);
   assert.match(html, /read &lt;i&gt;<mark class="real">acme<\/mark>/);
   assert.ok(!/https?:\/\//.test(html)); // nothing is loaded from the network
+  assert.ok(!html.includes('这次自检用的是'));
+  const demo = analyze([{ meta: { ...records[0].meta, source: 'demo' } }, ...records.slice(1)]);
+  assert.match(render(demo), /这次自检用的是内置的虚构词/);
   fs.rmSync(dir, { recursive: true });
 });
 
