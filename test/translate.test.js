@@ -7,6 +7,7 @@ import http from 'node:http';
 import { Aliaser } from '../src/alias.js';
 import { LlmTranslator } from '../src/llm.js';
 import { Translator, SseTranslator } from '../src/translate.js';
+import { DEFAULTS } from '../src/config.js';
 import { startProxy } from '../src/proxy.js';
 
 const DICT = { '設計': 'diseño', '資料': 'documentos', '設計資料': 'documentos de diseño', '新しい': 'nuevo', 'フォルダ': 'carpeta', '設計の説明': 'descripción del diseño', 'の設計': 'diseño de', '更新': 'actualizar',
@@ -119,6 +120,16 @@ test('cat and Read show the same text for the same file', async () => {
   const a = (await tr.outbound(turn('Read', f))).messages[1].content[0].content;
   assert.equal((await tr.outbound(turn('Bash', f, { command: 'cat a.js' }))).messages[1].content[0].content, a);
   assert.match((await tr.outbound(turn('Bash', f, { command: 'ls && cat a.js' }))).messages[1].content[0].content, /^\/\/ descripción del diseño\n/);
+});
+
+test('default pair: Simplified Chinese to American English', async () => {
+  const { source, target, enabled } = DEFAULTS.translate;
+  assert.deepEqual([source, target, enabled], ['Simplified Chinese', 'American English', false]);
+  const dict = { '设计资料': 'design documents', '读取⟦0⟧': 'Read ⟦0⟧' };
+  const tr = make({ source, target, llm: { translate: async (items) => items.map((x) => dict[x] ?? null) } });
+  const out = (await tr.outbound({ messages: [{ role: 'user', content: '读取/Users/me/设计资料/api_v2.md' }] })).messages[0].content;
+  assert.match(out, /^Read \/Users\/me\/design_documents_[a-z]{5}\/api_v2\.md$/);
+  assert.equal(tr.restoreNames(out), 'Read /Users/me/设计资料/api_v2.md');
 });
 
 test('source language must have its own script', () => {

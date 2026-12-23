@@ -35,7 +35,7 @@ try {
   cc-alias rm <word> | list
   cc-alias try <text>            show what the model would see
   cc-alias translate             show the translation settings
-  cc-alias translate set source=Japanese target=Spanish baseURL=https://host/v1 model=name
+  cc-alias translate set baseURL=https://host/v1 model=name [source=Japanese target=Spanish]
   cc-alias translate key         enter the API key (hidden), or set $CC_ALIAS_API_KEY
   cc-alias translate on | off
   cc-alias translate test <text> translate there and back once

@@ -12,7 +12,7 @@ export const memoryFile = path.join(dir, 'memory.jsonl');
 
 export const DEFAULTS = {
   words: { enabled: true },
-  translate: { enabled: false, source: '', target: '', baseURL: '', model: '', apiKey: '', apiKeyEnv: 'CC_ALIAS_API_KEY', translateFiles: true },
+  translate: { enabled: false, source: 'Simplified Chinese', target: 'American English', baseURL: '', model: '', apiKey: '', apiKeyEnv: 'CC_ALIAS_API_KEY', translateFiles: true },
 };
 const read = (f) => (fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {});
 export function writePrivate(file, data) {

@@ -16,7 +16,7 @@ cc-alias 是一个本地双向代理：请求发出时把 A 换成 B，模型返
 两条规则可以单独或同时开启：
 
 - **词表替换**：把少量英文词换成你指定的替身，保留大小写，可精确还原。
-- **LLM 翻译**（默认关闭）：例如本机用日文，模型看到西班牙文。使用任意 OpenAI 兼容接口。
+- **LLM 翻译**（默认关闭）：默认把简体中文翻译成美式英语，也可以换成其他语言。使用任意 OpenAI 兼容接口。
 
 零依赖，不改 Claude Code 的设置，代理随会话启动和退出。
 
@@ -86,19 +86,21 @@ cc-alias claude                 # 代替 claude 启动，参数照常传
 ## LLM 翻译
 
 ```sh
-cc-alias translate set source=Japanese target=Spanish baseURL=https://host/v1 model=模型名
+cc-alias translate set baseURL=https://host/v1 model=模型名
 cc-alias translate key           # 输入 API key（不回显），或设置环境变量 CC_ALIAS_API_KEY
-cc-alias translate test "設計資料/api_v2.mdを読んで"   # 试一次来回翻译
+cc-alias translate test "读取 设计资料/api_v2.md"   # 试一次来回翻译
 cc-alias translate on            # 开启；关闭用 off
 ```
+
+默认是简体中文 → 美式英语。换语言：`cc-alias translate set source=Japanese target=Spanish`。
 
 设置保存在 `~/.config/cc-alias/config.json`（权限 0600，API key 为明文）：
 
 | 配置项 | 含义 |
 |---|---|
 | `translate.enabled` | 是否开启 |
-| `translate.source` | 本机语言。必须有自己的文字：日、中、韩、俄、乌克兰、保加利亚、阿拉伯、波斯、乌尔都、希伯来、泰、印地、希腊 |
-| `translate.target` | 模型看到的语言，任意 |
+| `translate.source` | 本机语言，默认 `Simplified Chinese`。必须有自己的文字：日、中、韩、俄、乌克兰、保加利亚、阿拉伯、波斯、乌尔都、希伯来、泰、印地、希腊 |
+| `translate.target` | 模型看到的语言，任意，默认 `American English` |
 | `translate.baseURL` / `model` / `apiKey` / `apiKeyEnv` | 翻译接口（`/chat/completions`） |
 | `translate.translateFiles` | 模型新写的注释和文档是否译回本机语言，默认 `true` |
 | `words.enabled` | 是否开启词表替换 |
@@ -107,11 +109,11 @@ cc-alias translate on            # 开启；关闭用 off
 
 ### 工具调用怎么处理
 
-LLM 翻译不可逆（`設計.md → diseño.md → デザイン.md`），所以需要精确匹配的内容都查表还原，不重新翻译：
+LLM 翻译不可逆（`设计.md → design.md → 方案.md`），所以需要精确匹配的内容都查表还原，不重新翻译：
 
 | 内容 | 处理方式 |
 |---|---|
-| 路径、文件名 | 只换源语言片段，换成“译文_校验码”：`設計資料/api_v2.md` → `documentos_de_diseno_kqwrt/api_v2.md`。英文部分不动 |
+| 路径、文件名 | 只换源语言片段，换成“译文_校验码”：`设计资料/api_v2.md` → `design_documents_kqwrt/api_v2.md`。英文部分不动 |
 | 文件内容、命令输出 | 只翻译源语言片段，记录对应关系 |
 | Edit 的 `old_string` | 用磁盘上的文件反查，得到原文 |
 | Edit 的 `new_string`、Write 的内容 | 没改的行用原文；代码只翻译注释和字符串，`.md`、`.txt` 等整行翻译 |
@@ -143,7 +145,6 @@ Claude Code ──A→B──▶ cc-alias（127.0.0.1）──B──▶ Anthrop
 ## 不覆盖的情况
 
 - **不经过模型 API 的流量**：客户端直连其他地址的请求，以及 MCP、hooks 和命令自己联网。需要隔离客户端时，请配合虚拟机、容器或出站防火墙。
-- **还原后的命令会用原词联网**：`curl api.acme.com` 会真实访问该域名。
 - **没用 `cc-alias claude` 启动的会话**：直接运行 `claude` 不会脱敏。之前已经发出去的内容也撤不回来，请从新会话开始。
 - **看不懂的内容**：图片、PDF、base64 等编码后的内容，以及拆开写的词（`ac-me`）。
 - **上下文推断**：模型仍可能从其他线索猜出原词。
@@ -156,6 +157,7 @@ Claude Code ──A→B──▶ cc-alias（127.0.0.1）──B──▶ Anthrop
 
 - **词表替换**（2026-12-22）：两轮对话共 8 个请求，原词 0 次，替身 231 次。读、写、编辑文件和 Bash 命令在本机都用原词，结果正确。
 - **日文 ↔ 西班牙文翻译**（2026-12-23）：在日文和英文混合的目录里列目录、读文件、编辑文件，4 个请求（不含签名）里日文 0 处、词表原词 0 次，本机文件名和内容正确。翻译端是 Haiku 模拟的本地 OpenAI 兼容接口。
+- **简体中文 ↔ 美式英语翻译**（2026-12-23）：同样的流程，4 个请求（不含签名）里汉字 0 处、词表原词 0 次，本机文件名和内容正确。翻译端同上。
 
 交互界面、其他语言组合、真实第三方翻译接口、Linux 和 Windows 尚未测试。
 

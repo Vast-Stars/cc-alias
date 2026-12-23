@@ -14,6 +14,7 @@ const LANGS = {
 };
 export function scriptsOf(name) {
   const n = String(name).trim().toLowerCase();
+  if (/chinese|^zh\b/.test(n)) return LANGS.chinese[0]; // Simplified Chinese, zh-CN, ...
   for (const [k, [s, alt]] of Object.entries(LANGS)) if (k === n || alt.split(' ').includes(n)) return s;
   return null;
 }
@@ -26,6 +27,8 @@ const LISTING = new Set(['Glob', 'LS']);
 // Other commands may print file text, which has to look the same as in a Read result.
 const LIST_COMMAND = /(?:^|[|;&(]\s*)(?:ls|find|fd|tree|du|git\s+(?:status|ls-files)|(?:rg|grep)\s+(?:\S+\s+)*?-\w*l)\b/;
 const DOC = /(^|\/)[^./]+$|\.(md|mdx|txt|rst|adoc|org)$/i;
+// "读取/Users/me/a.md": an absolute path starts here, the text before it is not a folder.
+const ROOT = /^\/(Users|home|root|tmp|private|var|etc|opt|usr|bin|dev|mnt|Volumes|Library|Applications|System)(\/|$)/;
 const CODES = 'bcdfghjklmnpqrstvwxz';
 const LEN = 5;
 const code = (s, salt) => [...createHash('sha256').update(`${salt}:${s}`).digest().subarray(0, LEN)].map((b) => CODES[b % 20]).join('');
@@ -123,6 +126,7 @@ export class Translator {
     while (b < t.length && b - j < 300 && this.token.test(t[b])) b++;
     if (mode !== 'listing' && !/^[/~.]|[A-Za-z0-9_]/.test(t.slice(a, b))) return false;
     if (/[/\\_~]$/.test(before) && !/(\/\/|\\[nrt])$/.test(before)) return true;
+    if (ROOT.test(t.slice(j, j + 20))) return false;
     if (/\w-$/.test(before) || /^([/\\_]|-\w)/.test(after)) return true;
     if (/^\.[A-Za-z0-9]{1,8}(?![A-Za-z0-9])/.test(after)) return true;
     return mode === 'listing' && /^($|\n|\r)/.test(after) && /(^|\s)$/.test(before) &&
